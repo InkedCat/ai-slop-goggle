@@ -5,97 +5,59 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import build
 
-META = {"name": "n", "description": "d", "public": "true", "author": "a"}
 
+class ParseLine(unittest.TestCase):
+    def check(self, line, expected):
+        entry = build.parse_line(line)
+        self.assertEqual(entry and build.format_rule(*entry), expected)
 
-def goggle(*rules):
-    return "\n".join([*(f"! {k}: {v}" for k, v in META.items()), *rules]) + "\n"
+    def test_whole_site(self):
+        self.check("*://*.example.com/*", "$discard,site=example.com")
+        self.check("*://www.Example.com/*", "$discard,site=example.com")
+        self.check("*://*.example.com//*", "$discard,site=example.com")
 
+    def test_extra_dot_is_repaired(self):
+        self.check("*://*..example.com/*", "$discard,site=example.com")
 
-class ParseEntry(unittest.TestCase):
-    def test_formats(self):
-        cases = {
-            "*://*.example.com/*": ("example.com", ""),
-            "*://example.com/*": ("example.com", ""),
-            "0.0.0.0 www.Example.com": ("example.com", ""),
-            "example.com": ("example.com", ""),
-            "*://*.medium.com/@Some.User/*": ("medium.com", "/@Some.User"),
-            "*://*.stmoro.net//*": ("stmoro.net", ""),
-            "*://*.play.google.com/store/apps/details?id=a.b/*": ("play.google.com", "/store/apps/details?id=a.b"),
-        }
-        for line, expected in cases.items():
-            with self.subTest(line):
-                self.assertEqual(build.parse_entry(line), expected)
+    def test_page_keeps_its_scope_and_case(self):
+        self.check(
+            "*://*.medium.com/@Some.User/*",
+            "medium.com/@Some.User^$discard,site=medium.com",
+        )
+        self.check("*://example.com/a/b*", "example.com/a/b$discard,site=example.com")
+        self.check("*://example.com/a", "example.com/a|$discard,site=example.com")
 
-    def test_rejects_unusable_lines(self):
-        for line in ("*://*./play.ht/*", "*", "com", "*://*/*", "a.com/x$boost", "a.com/x y", "a.com/*a*b*c", "<html>"):
-            with self.subTest(line):
-                self.assertIsNone(build.parse_entry(line))
+    def test_unsupported(self):
+        for line in (
+            "*://*.artbreeder/*",
+            "*://*./play.ht/*",
+            "*://*.com/*",
+            "*://*/*",
+            "/example\\.com/",
+            "@*://example.com/*",
+            "*://example.com/a$b/*",
+            "*://example.com/a/*/b/*/c/*/d/*",
+            "*://example.com/" + "a" * 500 + "/*",
+        ):
+            with self.subTest(line=line):
+                self.assertIsNone(build.parse_line(line))
 
 
 class ParseList(unittest.TestCase):
-    def test_front_matter_comments_and_section(self):
-        text = "---\nname: x.com\n---\n# ----- AI spam\n*://*.a.com/*\n\n# ----- Viruses\n*://*.b.com/*\n"
-        self.assertEqual(build.parse_list(text, "AI spam"), ({("a.com", "")}, []))
-        self.assertEqual(build.parse_list(text)[0], {("a.com", ""), ("b.com", "")})
+    def test_front_matter_and_comments(self):
+        text = "---\nname: x\n---\n# note\n*://a.com/*\n\n*://b.com/* # why\nbad\n"
+        entries, skipped = build.parse_list(text)
+        self.assertEqual(entries, {("a.com", ""), ("b.com", "")})
+        self.assertEqual(skipped, ["bad"])
 
 
-class Merge(unittest.TestCase):
-    def test_discard_wins_in_either_order(self):
-        discard, downrank = ("discard", {("a.com", "")}), ("downrank=10", {("a.com", "")})
-        for groups in ([discard, downrank], [downrank, discard]):
-            self.assertEqual(build.merge(groups, set()), {("a.com", ""): "discard"})
-
-    def test_drops_only_what_a_broader_rule_covers(self):
-        groups = [
-            ("discard", {("a.com", ""), ("x.a.com", ""), ("a.com", "/p"), ("x.b.com", "")}),
-            ("downrank=10", {("b.com", ""), ("y.b.com", "")}),
-        ]
-        self.assertEqual(
-            build.merge(groups, set()),
-            {("a.com", ""): "discard", ("x.b.com", ""): "discard", ("b.com", ""): "downrank=10"},
-        )
-
-    def test_allowlist_keeps_path_rules(self):
-        groups = [("discard", {("medium.com", ""), ("medium.com", "/@bot")})]
-        self.assertEqual(build.merge(groups, {"medium.com"}), {("medium.com", "/@bot"): "discard"})
-
-
-class Validate(unittest.TestCase):
-    def test_accepts_generated_rules(self):
-        rules = [build.to_rule("a.com", "", "discard"), build.to_rule("a.com", "/b", "downrank=10")]
-        self.assertEqual(rules, ["$discard,site=a.com", "a.com/b^$downrank=10,site=a.com"])
-        self.assertEqual(build.validate(goggle(*rules)), 2)
-
-    def test_rejects_bad_goggles(self):
-        bad = [
-            goggle(),
-            goggle("$discard"),  # would hide every result
-            goggle("$boost,site=a.com"),
-            goggle("a*b*c*d$discard,site=a.com"),
-            goggle("x" * 500 + "$discard,site=a.com"),
-            "$discard,site=a.com\n",
-        ]
-        for text in bad:
-            with self.subTest(text[:60]), self.assertRaises(build.BuildError):
-                build.validate(text)
-
-
-class Build(unittest.TestCase):
-    config = {
-        "goggle": META,
-        "sources": [
-            {"name": "s", "homepage": "h", "license": "l", "action": "discard", "min_rules": 2, "urls": ["u"]}
-        ],
-    }
-
-    def test_end_to_end(self):
-        text = build.build(self.config, {("c.com", "")}, set(), "2026-01-01", lambda _: "a.com\nb.com/x\n")
-        self.assertEqual(build.validate(text), 3)
-
-    def test_refuses_shrunken_source(self):
-        with self.assertRaises(build.BuildError):
-            build.build(self.config, set(), set(), "2026-01-01", lambda _: "a.com\n")
+class Render(unittest.TestCase):
+    def test_page_rules_of_blocked_sites_are_dropped(self):
+        text, total = build.render({("a.com", ""), ("a.com", "/x^"), ("b.com", "/y^")})
+        self.assertEqual(total, 2)
+        self.assertEqual(build.count_rules(text), 2)
+        self.assertNotIn("a.com/x", text)
+        self.assertIn("b.com/y^$discard,site=b.com", text)
 
 
 if __name__ == "__main__":

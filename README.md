@@ -1,40 +1,49 @@
-# No AI Slop
+# AI Slop Goggle
 
-A Brave Search [Goggle](https://search.brave.com/help/goggles) that hides AI content farms. It also pushes AI image galleries and tools to the bottom of the page, without removing them, so you can still find OpenAI if you search for it.
+[![Update goggle](https://github.com/InkedCat/ai-slop-goggle/actions/workflows/update.yml/badge.svg)](https://github.com/InkedCat/ai-slop-goggle/actions/workflows/update.yml)
 
-The list is rebuilt every day by GitHub Actions.
+A [Brave Search Goggle](https://search.brave.com/goggles) that removes AI slop websites from search results. It is rebuilt every day from community-maintained blocklists.
 
-## Using it
+**[Use this Goggle](https://search.brave.com/goggles?goggles_id=https%3A%2F%2Fraw.githubusercontent.com%2FInkedCat%2Fai-slop-goggle%2Fmain%2Fai-slop.goggle)**
 
-Submit this URL at <https://search.brave.com/goggles/create>, then follow the Goggle:
+Goggle URL:
 
 ```
 https://raw.githubusercontent.com/InkedCat/ai-slop-goggle/main/ai-slop.goggle
 ```
 
-Brave keeps its own copy, so submit the URL again when you want the latest version.
+## Sources
 
-## Where the sites come from
+| List | Scope |
+| --- | --- |
+| [AI uBlock Origin Blacklist](https://github.com/alvi-se/ai-ublock-blacklist) | AI content farms |
+| [Huge AI Blocklist, maintained fork](https://codeberg.org/just_a_husk/uBlockOrigin-AI-Blocklist) | AI-generated images, AI tools and accounts posting AI content |
 
-- [AI uBlock Origin Blacklist](https://github.com/alvi-se/ai-ublock-blacklist) by alvi-se (GPL-3.0), hidden
-- [Bad Website Blocklist](https://github.com/popcar2/BadWebsiteBlocklist) by popcar2 (CC0), hidden, only the "Low Effort Articles" section
-- [Image-search AI Blocklist](https://codeberg.org/just_a_husk/uBlockOrigin-AI-Blocklist) by just_a_husk (CC0), pushed down. It's a fork of [laylavish's list](https://github.com/laylavish/uBlockOrigin-HUGE-AI-Blocklist).
+The second list continues [laylavish's original](https://github.com/laylavish/uBlockOrigin-HUGE-AI-Blocklist), which has not been updated since October 2025.
 
-If a site is missing or shouldn't be there, report it to the list it belongs to.
+## Policy
 
-## Changing it
+Anything on a source list is considered untrustworthy and is discarded, with no exceptions. This includes AI services such as `chatgpt.com`. When a list names only a page or an account, only that page or account is discarded, not the whole site.
 
-Add sites to `lists/custom.txt` to hide them. Domains in `lists/allowlist.txt` are never blocked entirely, though single pages or users on them still can be. The source lists are in `sources.json`.
+To add or remove a website, report it to the list it comes from.
 
-You need Python 3.9 or newer:
+## How it works
 
-```
+[`build.py`](build.py) downloads the lists, merges and deduplicates them, and writes [`ai-slop.goggle`](ai-slop.goggle). A [workflow](.github/workflows/update.yml) runs it daily and commits any change.
+
+If a list cannot be downloaded, looks truncated, or the result shrinks by more than 20%, the build fails and the previous version stays in place.
+
+Brave keeps its own copy of each Goggle. To make it fetch the latest version, submit the Goggle URL again on the [submission page](https://search.brave.com/goggles/create).
+
+## Run locally
+
+Requires Python 3.9 or later, with no dependencies.
+
+```sh
 python build.py
 python -m unittest discover -s tests
 ```
 
-If a source is down or suddenly loses most of its entries, the build fails and the old file stays.
-
 ## License
 
-[GPL-3.0](LICENSE), same as alvi-se's list.
+[GPL-3.0](LICENSE), as required by the AI uBlock Origin Blacklist. The Huge AI Blocklist is released under CC0-1.0.

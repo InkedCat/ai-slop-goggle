@@ -1,0 +1,66 @@
+# Low effort platforms, hidden completely.
+# Delete a line to get that site back.
+
+# Blogs anyone can post on
+medium.com
+gitconnected.com
+plainenglish.io
+betterprogramming.pub
+towardsdev.com
+dev.to
+hashnode.dev
+hackernoon.com
+vocal.media
+hubpages.com
+ezinearticles.com
+linkedin.com/pulse
+linkedin.com/advice
+
+# Questions and answers
+quora.com
+answers.com
+ask.com
+brainly.com
+
+# Thin tutorials
+geeksforgeeks.org
+tutorialspoint.com
+javatpoint.com
+tpointtech.com
+
+# Documents behind a login or paywall
+scribd.com
+slideshare.net
+coursehero.com
+chegg.com
+studocu.com
+pdfcoffee.com
+dokumen.tips
+vdocuments.net
+
+# Reposts and filler
+msn.com
+buzzfeed.com
+boredpanda.com
+ehow.com
+pinterest.com
+pinterest.at
+pinterest.ca
+pinterest.ch
+pinterest.cl
+pinterest.co.kr
+pinterest.co.uk
+pinterest.com.au
+pinterest.com.mx
+pinterest.de
+pinterest.dk
+pinterest.es
+pinterest.fr
+pinterest.ie
+pinterest.it
+pinterest.jp
+pinterest.nz
+pinterest.ph
+pinterest.pt
+pinterest.ru
+pinterest.se

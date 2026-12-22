@@ -1,133 +1,149 @@
 #!/usr/bin/env python3
-"""Turn the lists in sources.json into a Brave Search Goggle."""
+"""Merge AI slop blocklists into a Brave Search Goggle (standard library only)."""
 
-import datetime
-import json
+import argparse
 import re
 import sys
 import time
 import urllib.request
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent
-OUTPUT = ROOT / "ai-slop.goggle"
+REPO = "https://github.com/InkedCat/ai-slop-goggle"
+OUTPUT = Path(__file__).resolve().parent / "ai-slop.goggle"
 
-# https://github.com/brave/goggles-quickstart/blob/main/getting-started.md
+# (name, homepage, uBlacklist-format URL, minimum number of usable entries)
+SOURCES = [
+    (
+        "AI uBlock Origin Blacklist",
+        "https://github.com/alvi-se/ai-ublock-blacklist",
+        "https://raw.githubusercontent.com/alvi-se/ai-ublock-blacklist/master/ublacklist.txt",
+        1000,
+    ),
+    (
+        "Huge AI Blocklist (maintained fork)",
+        "https://codeberg.org/just_a_husk/uBlockOrigin-AI-Blocklist",
+        "https://codeberg.org/just_a_husk/uBlockOrigin-AI-Blocklist/raw/branch/main/list_uBlacklist.txt",
+        1000,
+    ),
+]
+
+HEADER = f"""\
+! name: AI Slop Filter
+! description: Removes AI slop websites from search results. Rebuilt daily from community-maintained blocklists.
+! public: true
+! author: InkedCat
+! homepage: {REPO}
+! issues: {REPO}/issues
+! avatar: #d9480f
+! license: GPL-3.0
+"""
+
+# Limits documented by Brave.
 MAX_BYTES = 2_000_000
 MAX_RULES = 100_000
 MAX_RULE_LENGTH = 500
 MAX_WILDCARDS = 2
-MAX_CARETS = 2
 
-HOST = re.compile(r"(?=.{4,253}$)([a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?\.)+(xn--[a-z0-9-]+|[a-z]{2,63})")
-# '$' starts options, '|' is an anchor, ',' separates options.
-UNSAFE_PATH = re.compile(r"[\s$|,^]|[^\x21-\x7e]")
+# A build smaller than this share of the previous one is treated as an upstream fault.
+MIN_KEPT_SHARE = 0.8
 
-
-class BuildError(Exception):
-    pass
+MATCH_PATTERN = re.compile(r"(?:\*|https?)://([^/\s]+)(/\S*)")
+DOMAIN = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]")
 
 
-def parse_entry(line):
-    """Return (host, path), or None if the line can't be used.
-
-    Handles uBlacklist patterns, hosts files and plain example.com/path.
-    """
-    text = line.strip()
-    if text.startswith(("0.0.0.0 ", "127.0.0.1 ")):
-        text = text.split()[1]
-    text = re.sub(r"^(\*|https?)://", "", text)
-    text = re.sub(r"^\*\.", "", text)
-    host, slash, path = text.partition("/")
-    host = host.lower().removeprefix("www.")
-    if not HOST.fullmatch(host):
+def normalize_host(host):
+    """Return a bare lowercase domain, or None if the host is unusable."""
+    host = host.lower().removeprefix("*").lstrip(".").removeprefix("www.")
+    try:
+        host = host.encode("idna").decode("ascii")
+    except UnicodeError:
         return None
-    path = re.sub(r"[/*]+$", "", slash + path)
-    if UNSAFE_PATH.search(path) or path.count("*") > MAX_WILDCARDS:
+    return host if DOMAIN.fullmatch(host) else None
+
+
+def parse_line(line):
+    """Turn one match pattern into (domain, path pattern); None if unsupported.
+
+    The path pattern is empty when the entry covers the whole site.
+    """
+    match = MATCH_PATTERN.fullmatch(line)
+    if not match:
+        return None
+    host = normalize_host(match[1])
+    path = match[2]
+    if host is None:
+        return None
+    if not path.strip("/*"):
+        return host, ""
+    # These characters have a special meaning in Goggles and cannot be escaped.
+    if re.search(r"[$|^]", path) or not path.isascii():
+        return None
+    if path.endswith("/*"):
+        path = path[:-2].rstrip("/") + "^"  # the page itself and everything below it
+    elif path.endswith("*"):
+        path = path.rstrip("*")
+    else:
+        path += "|"
+    if path.count("*") > MAX_WILDCARDS:
+        return None
+    if len(format_rule(host, path)) > MAX_RULE_LENGTH:
         return None
     return host, path
 
 
-def parse_list(text, section=None):
-    entries, rejected = set(), []
-    active = section is None
-    in_front_matter = False
-    for number, raw in enumerate(text.splitlines()):
-        line = raw.strip()
-        if line == "---" and (number == 0 or in_front_matter):
-            in_front_matter = not in_front_matter
+def parse_list(text):
+    """Return (entries, unsupported lines) for a uBlacklist ruleset."""
+    lines = [line.strip() for line in text.lstrip("\ufeff").splitlines()]
+    if lines and lines[0] == "---" and "---" in lines[1:]:
+        lines = lines[lines.index("---", 1) + 1 :]  # YAML front matter
+    entries, skipped = set(), []
+    for line in lines:
+        line = re.sub(r"\s+#.*$", "", line)
+        if not line or line.startswith("#"):
             continue
-        if section and line.startswith("# -----"):
-            active = section in line
-        if in_front_matter or not active or not line or line.startswith("#"):
-            continue
-        entry = parse_entry(line)
+        entry = parse_line(line)
         if entry:
             entries.add(entry)
         else:
-            rejected.append(line)
-    return entries, rejected
+            skipped.append(line)
+    return entries, skipped
 
 
-def parents(host):
-    """example: a.b.com -> b.com"""
-    labels = host.split(".")
-    return [".".join(labels[i:]) for i in range(1, len(labels) - 1)]
+def format_rule(domain, path):
+    if not path:
+        return f"$discard,site={domain}"
+    return f"{domain}{path}$discard,site={domain}"
 
 
-def merge(groups, allowlist):
-    """Merge the lists. Discard wins, and redundant rules are dropped."""
-    merged = {}
-    for action, entries in groups:
-        for host, path in entries:
-            if not path and host in allowlist:
-                continue
-            if merged.get((host, path)) != "discard":
-                merged[host, path] = action
-
-    def covered(host, path, action):
-        broader = [(parent, "") for parent in parents(host)]
-        if path:
-            broader.append((host, ""))
-        return any(merged.get(rule) in ("discard", action) for rule in broader)
-
-    return {(h, p): a for (h, p), a in merged.items() if not covered(h, p, a)}
-
-
-def to_rule(host, path, action):
-    # The host is part of the pattern so that /ai only matches at the root.
-    pattern = f"{host}{path}^" if path else ""
-    return f"{pattern}${action},site={host}"
-
-
-def render(meta, sources, merged, today):
-    lines = [f"! {key}: {value}" for key, value in meta.items()]
-    lines += ["", f"! Generated on {today} by build.py, do not edit by hand.", "! Built from"]
-    lines += [f"! - {s['name']}, {s['license']}, {s['homepage']}" for s in sources]
-    for action in sorted(set(merged.values())):
-        rules = sorted(to_rule(h, p, a) for (h, p), a in merged.items() if a == action)
-        lines += ["", f"! {action} ({len(rules)} rules)", *rules]
-    return "\n".join(lines) + "\n"
-
-
-def validate(text):
+def render(entries):
+    sites = sorted(domain for domain, path in entries if not path)
+    blocked = set(sites)
+    pages = sorted(e for e in entries if e[1] and e[0] not in blocked)
+    credits = "".join(f"! - {name}: {home}\n" for name, home, _, _ in SOURCES)
+    rules = [format_rule(d, "") for d in sites] + [format_rule(d, p) for d, p in pages]
+    if len(rules) > MAX_RULES:
+        raise ValueError(f"{len(rules)} rules exceed the limit of {MAX_RULES}")
+    split = len(sites)
+    text = "\n".join(
+        [
+            HEADER,
+            "! Generated by build.py, do not edit. Sources:",
+            credits,
+            "! Entire websites",
+            *rules[:split],
+            "",
+            "! Specific pages and accounts",
+            *rules[split:],
+            "",
+        ]
+    )
     if len(text.encode()) > MAX_BYTES:
-        raise BuildError("goggle is larger than 2 MB")
-    for key in ("name", "description", "public", "author"):
-        if not re.search(rf"^! {key}: \S", text, re.M):
-            raise BuildError(f"missing metadata: {key}")
-    rules = [line for line in text.splitlines() if line and not line.startswith("!")]
-    if not 0 < len(rules) <= MAX_RULES:
-        raise BuildError(f"{len(rules)} rules, expected 1 to {MAX_RULES}")
-    for rule in rules:
-        if (
-            len(rule) > MAX_RULE_LENGTH
-            or rule.count("*") > MAX_WILDCARDS
-            or rule.count("^") > MAX_CARETS
-            or not re.fullmatch(r"[^\s$]*\$(discard|downrank=([1-9]|10)),site=[a-z0-9._-]+", rule)
-        ):
-            raise BuildError(f"invalid rule: {rule}")
-    return len(rules)
+        raise ValueError(f"output exceeds the limit of {MAX_BYTES} bytes")
+    return text, len(rules)
+
+
+def count_rules(text):
+    return sum(1 for line in text.splitlines() if line and not line.startswith("!"))
 
 
 def fetch(url, attempts=3):
@@ -138,42 +154,40 @@ def fetch(url, attempts=3):
                 return response.read().decode("utf-8")
         except OSError as error:
             if attempt == attempts:
-                raise BuildError(f"could not fetch {url}: {error}") from error
+                raise RuntimeError(f"cannot download {url}: {error}") from error
             time.sleep(5 * attempt)
 
 
-def build(config, custom, allowlist, today, fetcher=fetch):
-    groups = [("discard", custom)]
-    for source in config["sources"]:
-        entries = set()
-        for url in source["urls"]:
-            found, rejected = parse_list(fetcher(url), source.get("section"))
-            entries |= found
-            for line in rejected:
-                print(f"  skipped unusable entry: {line!r}")
-        print(f"{source['name']}: {len(entries)} sites")
-        if len(entries) < source["min_rules"]:
-            raise BuildError(f"{source['name']} has under {source['min_rules']} sites, refusing to build")
-        groups.append((source["action"], entries))
-    merged = merge(groups, allowlist)
-    return render(config["goggle"], config["sources"], merged, today)
-
-
 def main():
-    config = json.loads((ROOT / "sources.json").read_text("utf-8"))
-    custom, bad_custom = parse_list((ROOT / "lists/custom.txt").read_text("utf-8"))
-    allowed, bad_allowed = parse_list((ROOT / "lists/allowlist.txt").read_text("utf-8"))
-    if bad_custom or bad_allowed:
-        raise BuildError(f"invalid lines in lists/: {bad_custom + bad_allowed}")
-    today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
-    text = build(config, custom, {host for host, _ in allowed}, today)
-    count = validate(text)
-    OUTPUT.write_text(text, "utf-8", newline="\n")
-    print(f"Wrote {OUTPUT.name}: {count} rules, {len(text.encode()) / 1000:.0f} kB")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--allow-shrink",
+        action="store_true",
+        help="accept a result much smaller than the previous one",
+    )
+    args = parser.parse_args()
+
+    entries = set()
+    for name, _, url, minimum in SOURCES:
+        found, skipped = parse_list(fetch(url))
+        print(f"{name}: {len(found)} entries, {len(skipped)} unsupported")
+        for line in skipped:
+            print(f"  skipped: {line}")
+        if len(found) < minimum:
+            raise RuntimeError(f"{name}: expected at least {minimum} entries")
+        entries |= found
+
+    text, total = render(entries)
+    if OUTPUT.exists() and not args.allow_shrink:
+        previous = count_rules(OUTPUT.read_text(encoding="utf-8"))
+        if total < previous * MIN_KEPT_SHARE:
+            raise RuntimeError(f"rules dropped from {previous} to {total}")
+    OUTPUT.write_text(text, encoding="utf-8", newline="\n")
+    print(f"Wrote {total} rules to {OUTPUT.name}")
 
 
 if __name__ == "__main__":
     try:
         main()
-    except BuildError as error:
+    except (RuntimeError, ValueError) as error:
         sys.exit(f"error: {error}")

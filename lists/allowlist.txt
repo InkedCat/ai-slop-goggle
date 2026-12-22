@@ -7,7 +7,6 @@ bing.com
 blogspot.com
 codeberg.org
 deviantart.com
-dev.to
 facebook.com
 github.com
 github.io
@@ -16,11 +15,8 @@ google.com
 instagram.com
 ko-fi.com
 linkedin.com
-medium.com
 microsoft.com
 mozilla.org
-msn.com
-pinterest.com
 play.google.com
 reddit.com
 stackoverflow.com

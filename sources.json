@@ -1,7 +1,7 @@
 {
   "goggle": {
     "name": "No AI Slop",
-    "description": "Hides AI content farms and pushes AI image sites and tools to the bottom.",
+    "description": "Hides AI content farms, copycats and low effort sites like Medium, and pushes AI image sites and tools to the bottom.",
     "public": "true",
     "author": "InkedCat",
     "avatar": "#7c3aed",
@@ -19,13 +19,29 @@
       "urls": ["https://raw.githubusercontent.com/alvi-se/ai-ublock-blacklist/master/ublacklist.txt"]
     },
     {
-      "name": "Bad Website Blocklist, low effort articles only (popcar2)",
+      "name": "Bad Website Blocklist, articles and ads sections (popcar2)",
       "homepage": "https://github.com/popcar2/BadWebsiteBlocklist",
       "license": "CC0-1.0",
       "action": "discard",
-      "min_rules": 80,
-      "section": "Low Effort Articles",
+      "min_rules": 200,
+      "sections": ["Low Effort Articles", "Misleading Ad Websites"],
       "urls": ["https://raw.githubusercontent.com/popcar2/BadWebsiteBlocklist/main/uBlacklist.txt"]
+    },
+    {
+      "name": "uBlock Origin dev filter, copycat sites (quenhus)",
+      "homepage": "https://github.com/quenhus/uBlock-Origin-dev-filter",
+      "license": "Unlicense",
+      "action": "discard",
+      "min_rules": 400,
+      "urls": ["https://raw.githubusercontent.com/quenhus/uBlock-Origin-dev-filter/main/dist/other_format/domains/all.txt"]
+    },
+    {
+      "name": "seo-garbage (insomnimus)",
+      "homepage": "https://github.com/insomnimus/seo-garbage",
+      "license": "Apache-2.0",
+      "action": "discard",
+      "min_rules": 150,
+      "urls": ["https://raw.githubusercontent.com/insomnimus/seo-garbage/main/list.txt"]
     },
     {
       "name": "Image-search AI Blocklist (just_a_husk, fork of laylavish's HUGE AI Blocklist)",
